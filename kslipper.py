@@ -24,7 +24,7 @@ except ImportError:
     import slipcore as sc
 
 APP = "kslipper"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 
 def parse_dt(s):
@@ -65,13 +65,21 @@ def run_cli(a):
     return 0
 
 
-def build_ui(win, start_path=""):
-    """Put the kslipper controls into win (a Tk root or a Toplevel)."""
+def build_ui(win, start_path="", choices=None):
+    """Put the kslipper controls into win (a Tk root or a Toplevel).
+    choices: optional [(label, PosDocs path)] shown as a "Till" list (Koenekt Reporter fills it from the
+    shops' VectorTerminals.ini)."""
     state = {"slips": [], "prt": None}
     top = ttk.Frame(win, padding=8)
     top.pack(fill="x")
+    path = tk.StringVar(value=start_path or (choices[0][1] if choices else ""))
+    if choices:
+        till = tk.StringVar(value=choices[0][0])
+        ttk.Label(top, text="Till:").grid(row=2, column=0, sticky="w")
+        cb = ttk.Combobox(top, textvariable=till, values=[c[0] for c in choices], width=60, state="readonly")
+        cb.grid(row=2, column=1, columnspan=4, sticky="w", padx=4)
+        cb.bind("<<ComboboxSelected>>", lambda e: path.set(dict(choices).get(till.get(), path.get())))
     ttk.Label(top, text="Till slips (PosDocs.dat or till folder):").grid(row=0, column=0, sticky="w")
-    path = tk.StringVar(value=start_path)
     ttk.Entry(top, textvariable=path, width=70).grid(row=0, column=1, columnspan=4, sticky="we", padx=4)
 
     def browse():
@@ -109,10 +117,11 @@ def build_ui(win, start_path=""):
     prev.pack(fill="both", expand=True)
     mid.add(rf, weight=1)
 
+    status = tk.StringVar(value="Pick the till's PosDocs.dat and a time range, then Load.")
+    ttk.Label(win, textvariable=status, padding=(8, 6, 8, 0)).pack(fill="x")
     bot = ttk.Frame(win, padding=8)
     bot.pack(fill="x")
-    status = tk.StringVar(value="Pick the till's PosDocs.dat and a time range, then Load.")
-    ttk.Label(bot, textvariable=status).pack(side="left")
+    state["preview"] = prev
     pr_names = [""]
     try:
         pr_names = sc.printers() or [""]
@@ -127,6 +136,8 @@ def build_ui(win, start_path=""):
         if not sel:
             return
         slip = state["slips"][int(sel[0])]
+        if state.get("paper"):
+            state["paper"]()
         for segs, centred in sc.layout(slip, sc.reprint_stamp()):
             n = sum(len(t) for t, _ in segs)
             if centred and n < sc.COLS:
@@ -148,14 +159,21 @@ def build_ui(win, start_path=""):
             return
         status.set("Reading the till's slips ... (a big file can take a minute)")
         win.config(cursor="watch")
+        result, p = [], path.get()
 
-        def work():
+        def work():  # no tkinter calls in here: the window polls for the result
             try:
-                slips, err = sc.load_slips(path.get(), a, b, rc), None
+                result.append((sc.load_slips(p, a, b, rc), None))
             except Exception as e:  # shown to the user
-                slips, err = [], e
-            win.after(0, lambda: done(slips, err))
+                result.append(([], e))
+
+        def poll():
+            if result:
+                done(*result[0])
+            else:
+                win.after(200, poll)
         threading.Thread(target=work, daemon=True).start()
+        win.after(200, poll)
 
     def done(slips, err):
         win.config(cursor="")
@@ -220,17 +238,26 @@ def build_ui(win, start_path=""):
     ttk.Label(bot, textvariable=prt_label).pack(side="right", padx=4)
     ttk.Button(bot, text="Save PDF", command=save_pdf).pack(side="right", padx=8)
     win.bind("<Control-a>", lambda e: tree.selection_set(tree.get_children()))
+
+    def paper(_=None):  # a slip previews on white paper, even under a dark theme that recolours widgets
+        prev.configure(background="white", foreground="black", insertbackground="black")
+        prev.tag_configure("r", background="black", foreground="white")
+    prev.bind("<Map>", paper, add="+")
+    prev.bind("<FocusIn>", paper, add="+")
+    for ms in (50, 400, 1500):
+        win.after(ms, paper)
+    state["paper"] = paper
     return state
 
 
 class SlipWindow(tk.Toplevel):
     """kslipper as a child window (Koenekt Reporter's 'Slip reprints' tool)."""
 
-    def __init__(self, master=None, start_path=""):
+    def __init__(self, master=None, start_path="", choices=None):
         super().__init__(master)
         self.title("Koenekt - Slip reprints (kslipper %s)" % VERSION)
-        self.geometry("1060x680")
-        build_ui(self, start_path)
+        self.geometry("1060x700")
+        build_ui(self, start_path, choices)
 
 
 def run_gui():
