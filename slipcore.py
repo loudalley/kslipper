@@ -2,13 +2,17 @@
 
 Vector keeps, for every slip it prints, the exact printed lines with its printer codes inline:
   ^S start   ^E end (feed + cut)   ^1 normal   ^2 bold   ^3 double height   ^4 reverse (white on black)
-  ^5 double + reverse   ^B1 bold on (reset by ^1)   @{C:text}; centred text
+  ^5 double + reverse   ^B1 bold on (reset by ^1)   @{C:text}; centred text   @{L:=}; a line of "="
+  ^HB1, ^B2 bold on (seen on the quantity of item lines and on table names; printed bold here)
 (meanings from Vector's printer files, e.g. TM-T20II.prt: NORMAL / BOLD / DOUBLE / NORMAL RED / DOUBLE RED.)
 
 Two outputs from the same parsed slip:
   * render_pdf(): receipt-width pages (80 mm paper, 40 columns) for any printer or for keeping on file;
   * escpos(): the original printer bytes for an ESC/POS receipt printer (prints exactly like Vector).
 Every reproduced slip ends with a "*** REPRINT ... ***" line: these are reprints, and must read as such.
+
+Slips can be searched (search(), Slip.text): the printed words with the codes taken out, so a debtor's name or
+account number, an item (airtime, cement), an amount or a cashier finds the slip.
 """
 import datetime as dt
 import os
@@ -19,17 +23,91 @@ import tempfile
 COLS = 40
 # style flags
 NORMAL, BOLD, DOUBLE, REVERSE = 0, 1, 2, 4
-CODE = re.compile(r"\^(B1|[0-9SE])|@\{C:|\};")
+CODE = re.compile(r"\^(H?B\d|[0-9SE])|@\{C:|\};")
+FILL = re.compile(r"@\{L:(.)\};")           # @{L:=}; = the line filled with that character
+KINDS = {1: "SALE", 2: "REFUND", 3: "VOID", 5: "ACCOUNT", 6: "PAID OUT"}
 
 
 class Slip:
+    till = ""   # which till it came from, when several are loaded together
+
     def __init__(self, rcpt, doc, kind, value, when, user, lines):
         self.rcpt, self.doc, self.kind, self.value, self.when, self.user, self.lines = (
             rcpt, doc, kind, value, when, user, lines)
+        self._text = None
 
     @property
     def kind_name(self):
-        return {1: "SALE", 2: "REFUND", 3: "VOID", 5: "ACCOUNT"}.get(self.kind, "TYPE %s" % self.kind)
+        """SALE, ACCOUNT, ... ; another kind is named by the slip's own white-on-black banner
+        ("A M O U N T   P A I D   O U T" -> "AMOUNT PAID OUT"), else "TYPE n"."""
+        if self.kind in KINDS:
+            return KINDS[self.kind]
+        for raw in self.lines:
+            for t, st in parse_line(FILL.sub("", raw), NORMAL)[0]:
+                if st & REVERSE and "PRICE LEVEL" not in t.upper():
+                    words = [w.replace(" ", "") for w in re.split(r"\s{2,}", t.strip())]
+                    name = " ".join(w for w in words if w).strip("[]* ")
+                    if name:
+                        return name.upper()
+        return "TYPE %s" % self.kind
+
+    @property
+    def text(self):
+        """The slip as printed, codes taken out, one string per line."""
+        if self._text is None:
+            self._text = ["".join(t for t, _ in segs) for segs, _ in layout(self, None)]
+        return self._text
+
+    def matches(self, terms):
+        """True when every term (lower case) is somewhere on the slip, its type, receipt number or till."""
+        hay = "\n".join(self.text + [self.kind_name, str(self.rcpt), self.till or ""]).lower()
+        return all(t in hay for t in terms)
+
+    def found_line(self, terms):
+        """The first printed line holding a search term, for the slip list."""
+        for line in self.text:
+            low = line.lower()
+            if any(t in low for t in terms):
+                return " ".join(line.split())
+        return ""
+
+    def customer(self):
+        """The account holder on a debtor slip (Vector prints the name just above ACCOUNT NO), else ''."""
+        lines = self.text
+        for i, line in enumerate(lines):
+            if line.strip().upper().startswith("ACCOUNT NO") and i:
+                return " ".join(lines[i - 1].split())
+        return ""
+
+    def first_item(self):
+        lines = self.text
+        for i, line in enumerate(lines):
+            if line.strip().upper().startswith("ITEM DESCRIPTION"):
+                for nxt in lines[i + 1:i + 4]:
+                    if nxt.strip() and set(nxt.strip()) - set("-="):
+                        return " ".join(nxt.split())
+        return ""
+
+    def receiver(self):
+        """Who a paid out went to (the line under RECEIVER:), else ''."""
+        lines = self.text
+        for i, line in enumerate(lines[:-1]):
+            if line.strip().upper() == "RECEIVER:":
+                return " ".join(lines[i + 1].split())
+        return ""
+
+    def detail(self):
+        return self.customer() or self.first_item() or self.receiver()
+
+
+def search_terms(query):
+    """'cement  D0010' -> ['cement', 'd0010']: every word must be on the slip. "Quotes" keep words together."""
+    return [t.lower() for t in re.findall(r'"([^"]+)"|(\S+)', query or "") for t in t if t]
+
+
+def search(slips, query):
+    terms = search_terms(query)
+    return [s for s in slips if s.matches(terms)] if terms else list(slips)
 
 
 def _shared_copy(src, dst):
@@ -117,13 +195,13 @@ def load_slips(posdocs, start, end, receipts=None, slip_printer_only=True):
     rows = sorted((R(*x) for x in raw), key=lambda r: (r.RcptNo, r.Date, str(r.TblUnique), r.Seq))
     docs = {}
     for r in rows:
-        if slip_printer_only and not r.IsSlipPrinter:
-            continue
         if receipts and r.RcptNo not in receipts:
             continue
         docs.setdefault((r.RcptNo, r.TblUnique), []).append(r)
     out = []
     for (rc, tb), rs in docs.items():
+        if slip_printer_only and any(x.IsSlipPrinter for x in rs):
+            rs = [x for x in rs if x.IsSlipPrinter]   # a slip printed on the slip printer as well: that copy
         rs.sort(key=lambda x: x.Seq)
         out.append(Slip(rc, tb, rs[0].TransactionType, rs[0].Value, min(x.Date for x in rs), rs[0].UserUnique,
                         [x.Data or "" for x in rs]))
@@ -133,6 +211,7 @@ def load_slips(posdocs, start, end, receipts=None, slip_printer_only=True):
 
 def parse_line(raw, style):
     """-> (segments [(text, style)], style after line, centred, is_start, is_end)"""
+    raw = FILL.sub(lambda m: m.group(1) * COLS, raw)
     segs, pos, centred, start, end = [], 0, False, False, False
     buf, cur = "", style
     for m in CODE.finditer(raw):
@@ -143,7 +222,7 @@ def parse_line(raw, style):
             buf = ""
         if tok == "^1":
             cur = NORMAL
-        elif tok == "^2" or tok == "^B1":
+        elif tok == "^2" or tok[1:].lstrip("H").startswith("B"):
             cur |= BOLD
         elif tok == "^3":
             cur = (cur & BOLD) | DOUBLE
@@ -172,8 +251,9 @@ def layout(slip, reprint_stamp):
         if start or (end and not segs):
             continue
         lines.append((segs, centred))
-    lines.append(([("", NORMAL)], False))
-    lines.append(([(reprint_stamp.center(COLS), BOLD)], False))
+    if reprint_stamp is not None:
+        lines.append(([("", NORMAL)], False))
+        lines.append(([(reprint_stamp.center(COLS), BOLD)], False))
     return lines
 
 
