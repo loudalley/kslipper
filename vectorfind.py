@@ -1,3 +1,6 @@
+# SHARED FILE - kslipper is the source (github.com/loudalley/kslipper, local C:\Projects\clientdatachk\kslipper).
+# Koenekt Reporter keeps an identical copy in app/. Change it in kslipper, then run Reporter's
+# tools/sync_kslipper.py. Tests in both repos fail while the copies differ. See SHARED.md.
 """Find Vector back offices and every till they list, for kslipper. Read-only, no Tk.
 
 The same way Vector-Up (github.com/loudalley/vector-up) finds them, with the same code:

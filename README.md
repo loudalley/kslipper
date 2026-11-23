@@ -69,7 +69,12 @@ kslipper.exe --list-tills
 | `@{C:text};` | centred |
 | `@{L:=};` | a full line of that character |
 
-## Shared with Vector-Up
+## Shared code
+
+kslipper is also built into Koenekt Reporter as "Reprint till slips": Reporter keeps identical copies of
+`slipcore.py`, `vectorfind.py`, `kslipper.py` and `terminals.py` and shows the same controls in its own window
+and theme. kslipper is the source; every shared file starts with a `# SHARED FILE` line, and
+[SHARED.md](SHARED.md) lists them and how to sync. Tests on both sides fail while the copies differ.
 
 kslipper finds back offices the way [Vector-Up](https://github.com/loudalley/vector-up) does, with its code:
 `terminals.py` is Vector-Up's `techtool/terminals.py` and the marked block in `vectorfind.py` is from its

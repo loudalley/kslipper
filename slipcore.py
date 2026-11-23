@@ -1,3 +1,6 @@
+# SHARED FILE - kslipper is the source (github.com/loudalley/kslipper, local C:\Projects\clientdatachk\kslipper).
+# Koenekt Reporter keeps an identical copy in app/. Change it in kslipper, then run Reporter's
+# tools/sync_kslipper.py. Tests in both repos fail while the copies differ. See SHARED.md.
 """kslipper core: reproduce Vector POS till slips from the till's own slip store (PosDocs.dat, table DocData).
 
 Vector keeps, for every slip it prints, the exact printed lines with its printer codes inline:

@@ -1,3 +1,6 @@
+# SHARED FILE - kslipper is the source (github.com/loudalley/kslipper, local C:\Projects\clientdatachk\kslipper).
+# Koenekt Reporter keeps an identical copy in app/. Change it in kslipper, then run Reporter's
+# tools/sync_kslipper.py. Tests in both repos fail while the copies differ. See SHARED.md.
 """kslipper - reprint Vector POS till slips from the till's own slip store (PosDocs.dat).
 
 Portable: one exe, nothing to install. On opening it finds every Vector back office on this PC's drives
@@ -13,7 +16,8 @@ Command line (no window):
                [--prt TM-T20II.prt]
   kslipper.exe --list-tills          every back office on this PC and its tills
 
-Inside Koenekt Reporter the same window opens as a tool (SlipWindow).
+Inside Koenekt Reporter the same controls are built into Reporter's own "Reprint till slips" window
+(app/slipgui.py): build_ui(win, skin=<Reporter's colours and fonts>, header=False, choices=<its shops' tills>).
 """
 import argparse
 import datetime as dt
@@ -32,7 +36,7 @@ except ImportError:
     import vectorfind as vf
 
 APP = "kslipper"
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 TITLE = "KSLIPPER  by Koenekt"
 TAGLINE = "Vector till slips: find them, search them, reprint them"
 
@@ -55,6 +59,20 @@ FONT_STRONG = ("Segoe UI Semibold", 10)
 FONT_SECTION = ("Segoe UI Semibold", 12)
 FONT_TITLE = ("Segoe UI Semibold", 19)
 SLIP_FONT = ("Consolas", 10)
+
+# The look by role. kslipper on its own uses these; a host (Koenekt Reporter) passes its own to build_ui(skin=).
+SKIN = {"accent": GREEN, "accent_hover": ACCENT_HOVER, "on_accent": DARK, "text": DARK, "text_dim": GREY,
+        "page": LIGHT, "card": WHITE, "border": BORDER, "hover": HOVER, "select": SELECT, "disabled": DISABLED,
+        "hit": HIT, "font": FONT, "font_small": FONT_SMALL, "font_strong": FONT_STRONG,
+        "font_section": FONT_SECTION, "choices_title": "Koenekt Reporter shops"}
+# The slip preview is paper in every theme: colours no host theme maps to its own (not "white" / "black").
+PAPER, INK = "#FFFFFE", "#010101"
+
+
+def _names(S):
+    return (S["accent"], S["text"], S["text_dim"], S["page"], S["card"], S["border"], S["hover"], S["select"],
+            S["disabled"], S["accent_hover"], S["hit"], S["font"], S["font_small"], S["font_strong"],
+            S["font_section"], S["on_accent"])
 
 
 def parse_dt(s):
@@ -131,23 +149,25 @@ def run_cli(a):
 
 
 # ------------------------------------------------------------------ look
-def _styles(win):
-    """Koenekt ttk styles under their own names (Ks.*), so Koenekt Reporter's own styles are left alone."""
+def _styles(win, S):
+    """ttk styles under their own names (Ks.*), so a host's own styles are left alone."""
+    (GREEN, DARK, GREY, LIGHT, WHITE, BORDER, HOVER, SELECT, DISABLED, ACCENT_HOVER, HIT, FONT, FONT_SMALL,
+     FONT_STRONG, FONT_SECTION, ON_ACCENT) = _names(S)
     st = ttk.Style(win)
-    st.configure("Ks.TButton", padding=(10, 5), font=FONT, background=WHITE, bordercolor=BORDER,
+    st.configure("Ks.TButton", padding=(10, 5), font=FONT, background=WHITE, foreground=DARK, bordercolor=BORDER,
                  lightcolor=WHITE, darkcolor=BORDER, relief="solid", focuscolor=GREY)
     st.map("Ks.TButton", background=[("active", HOVER)], foreground=[("disabled", DISABLED)])
     st.configure("KsPrimary.TButton", padding=(16, 7), font=FONT_STRONG, background=GREEN,
                  foreground=DARK, bordercolor=GREEN, relief="flat")
     st.map("KsPrimary.TButton", background=[("disabled", LIGHT), ("active", ACCENT_HOVER)],
            foreground=[("disabled", DISABLED), ("!disabled", DARK)])
-    st.configure("KsSmall.TButton", padding=(9, 3), font=FONT_SMALL, background=LIGHT, bordercolor=BORDER,
-                 lightcolor=LIGHT, darkcolor=BORDER, relief="solid")
+    st.configure("KsSmall.TButton", padding=(9, 3), font=FONT_SMALL, background=LIGHT, foreground=DARK,
+                 bordercolor=BORDER, lightcolor=LIGHT, darkcolor=BORDER, relief="solid")
     st.map("KsSmall.TButton", background=[("active", HOVER)])
-    st.configure("Ks.TEntry", padding=5, fieldbackground=WHITE, bordercolor=BORDER, lightcolor=BORDER,
-                 darkcolor=BORDER)
-    st.configure("KsSearch.TEntry", padding=7, fieldbackground=WHITE, bordercolor=GREEN, lightcolor=GREEN,
-                 darkcolor=GREEN)
+    st.configure("Ks.TEntry", padding=5, fieldbackground=WHITE, foreground=DARK, insertcolor=DARK,
+                 bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER)
+    st.configure("KsSearch.TEntry", padding=7, fieldbackground=WHITE, foreground=DARK, insertcolor=DARK,
+                 bordercolor=GREEN, lightcolor=GREEN, darkcolor=GREEN)
     st.configure("Ks.TCombobox", padding=4)
     rh = max(22, round(win.winfo_fpixels("0.30i")))
     st.configure("Ks.Treeview", background=WHITE, fieldbackground=WHITE, foreground=DARK, font=FONT,
@@ -207,35 +227,68 @@ def _icon(win):
             pass
 
 
-def _primary(parent, text, command=None):
+def _primary(parent, text, command, S):
     """The lime Koenekt button. A plain Tk button, so it stays lime under any ttk theme (Reporter's too)."""
-    return tk.Button(parent, text=text, command=command, bg=GREEN, fg=DARK, activebackground=ACCENT_HOVER,
-                     activeforeground=DARK, disabledforeground=DISABLED, relief="flat", bd=0, font=FONT_STRONG,
+    return tk.Button(parent, text=text, command=command, bg=S["accent"], fg=S["on_accent"],
+                     activebackground=S["accent_hover"], activeforeground=S["on_accent"],
+                     disabledforeground=S["disabled"], relief="flat", bd=0, font=S["font_strong"],
                      padx=16, pady=6, cursor="hand2", highlightthickness=0)
 
 
-def _card(parent, **kw):
-    return tk.Frame(parent, bg=WHITE, highlightthickness=1, highlightbackground=BORDER, **kw)
+def _card(parent, S, **kw):
+    return tk.Frame(parent, bg=S["card"], highlightthickness=1, highlightbackground=S["border"], **kw)
+
+
+def _background(win, fn, then, every=250):
+    """Run fn() on a worker thread (disk and network reads), then then(result, error) on the window's thread.
+    The worker never touches Tk: the window polls for the answer."""
+    box = []
+
+    def work():
+        try:
+            box.append((fn(), None))
+        except Exception as e:  # handed to then()
+            box.append((None, e))
+
+    def wait():
+        if box:
+            then(*box[0])
+        else:
+            try:
+                win.after(every, wait)
+            except tk.TclError:
+                pass
+    threading.Thread(target=work, daemon=True).start()
+    win.after(every, wait)
 
 
 # ------------------------------------------------------------------ window
-def build_ui(win, start_path="", choices=None):
+def build_ui(win, start_path="", choices=None, skin=None, header=True):
     """Put the kslipper controls into win (a Tk root or a Toplevel).
-    choices: optional [(label, PosDocs path)] shown as their own group (Koenekt Reporter fills it from its
-    shops' VectorTerminals.ini). Every back office on this PC's drives is found and listed as well."""
-    _styles(win)
+    choices: optional [(label, PosDocs path)], or a function returning them (run off the window's thread),
+    shown as their own group (Koenekt Reporter: its shops' tills from VectorTerminals.ini). Every back office
+    on this PC's drives is found and listed as well.
+    skin: colours and fonts by role (see SKIN) so the controls look like the host; header=False leaves the
+    header to the host."""
+    S = dict(SKIN)
+    S.update(skin or {})
+    (GREEN, DARK, GREY, LIGHT, WHITE, BORDER, HOVER, SELECT, DISABLED, ACCENT_HOVER, HIT, FONT, FONT_SMALL,
+     FONT_STRONG, FONT_SECTION, ON_ACCENT) = _names(S)
+    _styles(win, S)
     win.configure(bg=LIGHT)
-    _header(win)
+    if header:
+        _header(win)
     state = {"all": [], "slips": [], "prt": None, "found": {}, "notes": [], "manual": [],
              "items": {}, "ok": {}, "pending": {}, "pool": ThreadPoolExecutor(max_workers=8),
-             "searching": None, "auto": True}
+             "searching": None, "auto": True, "view": {"shops": [], "loose": []},
+             "choices": [] if callable(choices) else list(choices or [])}
     body = tk.Frame(win, bg=LIGHT)
     body.pack(fill="both", expand=True, padx=16, pady=(10, 0))
     pw = ttk.Panedwindow(body, orient="horizontal")
     pw.pack(fill="both", expand=True)
 
     # ---- left: back offices and tills
-    left = _card(pw)
+    left = _card(pw, S)
     pw.add(left, weight=0)
     tk.Label(left, text="Tills", bg=WHITE, fg=DARK, font=FONT_SECTION).pack(anchor="w", padx=12, pady=(10, 0))
     tk.Label(left, text="Every back office found and all the terminals it lists. Select a till, several "
@@ -265,7 +318,7 @@ def build_ui(win, start_path="", choices=None):
     # ---- right
     right = tk.Frame(pw, bg=LIGHT)
     pw.add(right, weight=1)
-    rng = _card(right)
+    rng = _card(right, S)
     rng.pack(fill="x", padx=(10, 0))
     today = dt.date.today()
     f_from = tk.StringVar(value=today.strftime("%Y-%m-%d") + " 00:00")
@@ -291,16 +344,16 @@ def build_ui(win, start_path="", choices=None):
     tk.Label(r2, text="Receipt numbers (optional, e.g. 31219-31248)", bg=WHITE, fg=GREY,
              font=FONT_SMALL).pack(side="left")
     ttk.Entry(r2, textvariable=f_rc, width=18, style="Ks.TEntry").pack(side="left", padx=6)
-    load_btn = _primary(r2, "Load slips")
+    load_btn = _primary(r2, "Load slips", None, S)
     load_btn.pack(side="right")
 
-    srch = _card(right)
+    srch = _card(right, S)
     srch.pack(fill="x", padx=(10, 0), pady=(8, 0))
     s1 = tk.Frame(srch, bg=WHITE)
     s1.pack(fill="x", padx=12, pady=(10, 2))
     tk.Label(s1, text="Search", bg=WHITE, fg=DARK, font=FONT_SECTION).pack(side="left", padx=(0, 8))
     query = tk.StringVar()
-    q_entry = ttk.Entry(s1, textvariable=query, style="KsSearch.TEntry", font=("Segoe UI", 11))
+    q_entry = ttk.Entry(s1, textvariable=query, style="KsSearch.TEntry", font=FONT)
     q_entry.pack(side="left", fill="x", expand=True)
     ttk.Button(s1, text="Clear", style="KsSmall.TButton", command=lambda: query.set("")).pack(side="left", padx=4)
     kind = tk.StringVar(value="All types")
@@ -314,7 +367,7 @@ def build_ui(win, start_path="", choices=None):
 
     mid = ttk.Panedwindow(right, orient="horizontal")
     mid.pack(fill="both", expand=True, padx=(10, 0), pady=8)
-    lf = _card(mid)
+    lf = _card(mid, S)
     cols = (("time", 126, "Date / time"), ("till", 100, "Till"), ("type", 72, "Type"),
             ("rcpt", 66, "Receipt"), ("value", 78, "Value"), ("detail", 260, "Customer / item / found"))
     tree = ttk.Treeview(lf, columns=[c[0] for c in cols], show="headings", selectmode="extended",
@@ -327,11 +380,11 @@ def build_ui(win, start_path="", choices=None):
     tree.pack(side="left", fill="both", expand=True)
     sb.pack(side="right", fill="y")
     mid.add(lf, weight=1)
-    rf = _card(mid)
-    prev = tk.Text(rf, width=42, font=SLIP_FONT, wrap="none", background="white", relief="flat",
+    rf = _card(mid, S)
+    prev = tk.Text(rf, width=42, font=SLIP_FONT, wrap="none", background=PAPER, foreground=INK, relief="flat",
                    padx=10, pady=8, borderwidth=0)
     prev.tag_configure("b", font=(SLIP_FONT[0], SLIP_FONT[1], "bold"))
-    prev.tag_configure("r", background="black", foreground="white", font=(SLIP_FONT[0], SLIP_FONT[1], "bold"))
+    prev.tag_configure("r", background=INK, foreground=PAPER, font=(SLIP_FONT[0], SLIP_FONT[1], "bold"))
     prev.tag_configure("hit", background=HIT)
     psb = ttk.Scrollbar(rf, orient="vertical", command=prev.yview)
     prev.configure(yscrollcommand=psb.set)
@@ -380,10 +433,10 @@ def build_ui(win, start_path="", choices=None):
                 if i in state["items"] and state["items"][i]["posdocs"]}
         tills.delete(*tills.get_children())
         state["items"].clear()
-        r = vf.shops_from(state["found"])
-        if choices:
-            g = tills.insert("", "end", text="Koenekt Reporter shops", open=True, tags=("shop",))
-            for label, p in choices:
+        r = state["view"]
+        if state["choices"]:
+            g = tills.insert("", "end", text=S["choices_title"], open=True, tags=("shop",))
+            for label, p in state["choices"]:
                 add_till(g, label, p)
         for shop in r["shops"]:
             where = ", ".join(shop["back_offices"]) or shop["data"] or ""
@@ -430,24 +483,22 @@ def build_ui(win, start_path="", choices=None):
             pass
 
     def scan(fn, *args):
-        result = []
+        base = dict(state["found"])
 
-        def work():
-            try:
-                result.append(fn(*args, emit=lambda m: None))
-            except Exception as e:  # shown to the user
-                result.append(({}, ["Could not look: %s" % e]))
+        def work():   # folders and VectorTerminals.ini can sit on a slow or switched-off PC: never on Tk's thread
+            found, notes = fn(*args, emit=lambda m: None)
+            merged = dict(base)
+            merged.update(found)
+            return merged, notes, vf.shops_from(merged)
 
-        def wait():
-            if not result:
-                win.after(250, wait)
-                return
-            found, notes = result[0]
-            state["found"].update(found)
-            state["notes"] = list(dict.fromkeys(state["notes"] + notes))
+        def then(res, err):
+            if err:
+                state["notes"] = list(dict.fromkeys(state["notes"] + ["Could not look: %s" % err]))
+            else:
+                state["found"], notes, state["view"] = res
+                state["notes"] = list(dict.fromkeys(state["notes"] + notes))
             refill_tills()
-        threading.Thread(target=work, daemon=True).start()
-        win.after(250, wait)
+        _background(win, work, then)
 
     def look_again():
         find_status.set("Looking on this PC's drives ...")
@@ -671,7 +722,7 @@ def build_ui(win, start_path="", choices=None):
     ttk.Button(bot, text="Printer codes (.prt) ...", style="Ks.TButton", command=choose_prt).pack(side="right",
                                                                                                 padx=4)
     tk.Label(bot, textvariable=prt_label, bg=LIGHT, fg=GREY, font=FONT_SMALL).pack(side="right", padx=4)
-    _primary(bot, "Save PDF", save_pdf).pack(side="right", padx=8)
+    _primary(bot, "Save PDF", save_pdf, S).pack(side="right", padx=8)
     tk.Label(bot, textvariable=status, bg=LIGHT, fg=GREY, font=FONT, anchor="w").pack(side="left", fill="x",
                                                                                       expand=True)
     tree.bind("<Control-a>", lambda e: tree.selection_set(tree.get_children()) or "break")
@@ -679,8 +730,8 @@ def build_ui(win, start_path="", choices=None):
     q_entry.bind("<Return>", lambda e: (refilter(), tree.focus_set()))
 
     def paper(_=None):  # a slip previews on white paper, even under a dark theme that recolours widgets
-        prev.configure(background="white", foreground="black", insertbackground="black")
-        prev.tag_configure("r", background="black", foreground="white")
+        prev.configure(background=PAPER, foreground=INK, insertbackground=INK, highlightthickness=0)
+        prev.tag_configure("r", background=INK, foreground=PAPER)
         prev.tag_configure("hit", background=HIT)
     prev.bind("<Map>", paper, add="+")
     prev.bind("<FocusIn>", paper, add="+")
@@ -692,6 +743,13 @@ def build_ui(win, start_path="", choices=None):
         state["manual"].append({"name": start_path, "posdocs": start_path})
     refill_tills()
     look_again()
+    if callable(choices):
+        def got(res, err):
+            state["choices"] = list(res or [])
+            if err:
+                state["notes"].append("Could not list the shops' tills: %s" % err)
+            refill_tills()
+        _background(win, choices, got)
     win.after(300, poll_checks)
     win.bind("<Destroy>", lambda e: state["pool"].shutdown(wait=False, cancel_futures=True)
              if e.widget is win else None, add="+")
