@@ -159,5 +159,85 @@ class FinderTests(unittest.TestCase):
             self.assertEqual([x["posdocs"] for x in r["loose"]], [os.path.join(copy, "PosDocs.dat")])
 
 
+class WindowTests(unittest.TestCase):
+    """build_ui as Koenekt Reporter hosts it: its shops only, one group per shop, no drive scan."""
+
+    def setUp(self):
+        try:
+            import tkinter as tk
+            self.root = tk.Tk()
+        except Exception as e:          # no display (CI without Xvfb): the finder tests still run
+            self.skipTest("no Tk display: %s" % e)
+        self.root.withdraw()
+
+    def tearDown(self):
+        self.root.destroy()
+
+    def _rows(self, tree, parent=""):
+        return [(tree.item(i, "text"), self._rows(tree, i)) for i in tree.get_children(parent)]
+
+    def _tree(self):
+        from tkinter import ttk
+        found = []
+
+        def walk(w):
+            for c in w.winfo_children():
+                if isinstance(c, ttk.Treeview) and c.heading("#0")["text"] == "Back office / till":
+                    found.append(c)
+                walk(c)
+        walk(self.root)
+        return found[0]
+
+    def _buttons(self):
+        from tkinter import ttk
+        out = []
+
+        def walk(w):
+            for c in w.winfo_children():
+                if isinstance(c, ttk.Button):
+                    out.append(c.cget("text"))
+                walk(c)
+        walk(self.root)
+        return out
+
+    def test_reporter_mode_lists_only_its_shops(self):
+        import kslipper
+        calls = []
+        orig = kslipper.vf.scan_this_pc
+        kslipper.vf.scan_this_pc = lambda *a, **k: calls.append(1) or ({}, [])
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                till = os.path.join(d, "Till1", "PosDocs.dat")
+                os.makedirs(os.path.dirname(till))
+                open(till, "wb").close()
+                state = kslipper.build_ui(self.root, header=False, scan=False, choices=[
+                    ("Lumbrah", "Till 1", till), ("Lumbrah", "Till 2", ""), ("MEGAFRESH", "Front", till)])
+                for _ in range(5):
+                    self.root.update()
+                self.assertEqual(calls, [])                   # never looks on the drives
+                self.assertEqual(self._rows(self._tree()),
+                                 [("Lumbrah", [("Till 1", []), ("Till 2", [])]), ("MEGAFRESH", [("Front", [])])])
+                labels = sorted(it["label"] for it in state["items"].values())
+                self.assertEqual(labels, ["Lumbrah Till 1", "Lumbrah Till 2", "MEGAFRESH Front"])
+                buttons = self._buttons()
+                self.assertIn("Browse ...", buttons)
+                self.assertNotIn("Look again", buttons)
+                self.assertNotIn("Another PC ...", buttons)
+        finally:
+            kslipper.vf.scan_this_pc = orig
+
+    def test_pairs_still_share_one_group(self):
+        import kslipper
+        orig = kslipper.vf.scan_this_pc
+        kslipper.vf.scan_this_pc = lambda *a, **k: ({}, [])
+        try:
+            kslipper.build_ui(self.root, header=False, scan=False, choices=[("Shop - Till 1", "")],
+                              skin={"choices_title": "Shops in Reporter"})
+            self.root.update()
+            self.assertEqual(self._rows(self._tree()), [("Shops in Reporter", [("Shop - Till 1", [])])])
+        finally:
+            kslipper.vf.scan_this_pc = orig
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

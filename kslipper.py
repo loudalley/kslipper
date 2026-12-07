@@ -17,7 +17,8 @@ Command line (no window):
   kslipper.exe --list-tills          every back office on this PC and its tills
 
 Inside Koenekt Reporter the same controls are built into Reporter's own "Reprint till slips" window
-(app/slipgui.py): build_ui(win, skin=<Reporter's colours and fonts>, header=False, choices=<its shops' tills>).
+(app/slipgui.py): build_ui(win, skin=<Reporter's colours and fonts>, header=False, choices=<its shops' tills>,
+scan=False): there it lists only the shops added in Reporter, never every back office it could find.
 """
 import argparse
 import datetime as dt
@@ -263,11 +264,15 @@ def _background(win, fn, then, every=250):
 
 
 # ------------------------------------------------------------------ window
-def build_ui(win, start_path="", choices=None, skin=None, header=True):
+def build_ui(win, start_path="", choices=None, skin=None, header=True, scan=True):
     """Put the kslipper controls into win (a Tk root or a Toplevel).
-    choices: optional [(label, PosDocs path)], or a function returning them (run off the window's thread),
-    shown as their own group (Koenekt Reporter: its shops' tills from VectorTerminals.ini). Every back office
-    on this PC's drives is found and listed as well.
+    choices: optional [(label, PosDocs path)] or [(shop, label, PosDocs path)], or a function returning them
+    (run off the window's thread). Pairs are listed under skin["choices_title"]; triples get one group per
+    shop, so picking a shop picks all its tills (Koenekt Reporter: its shops' tills from VectorTerminals.ini).
+    A PosDocs path of "" lists the till as having no folder.
+    scan: True finds every back office on this PC's drives and lists it as well (the portable exe);
+    False lists the choices only (Reporter: only the shops added in it, William 7 Dec 2026), with no
+    "Look again" or "Another PC"; Browse still opens any PosDocs.dat by hand.
     skin: colours and fonts by role (see SKIN) so the controls look like the host; header=False leaves the
     header to the host."""
     S = dict(SKIN)
@@ -280,7 +285,7 @@ def build_ui(win, start_path="", choices=None, skin=None, header=True):
         _header(win)
     state = {"all": [], "slips": [], "prt": None, "found": {}, "notes": [], "manual": [],
              "items": {}, "ok": {}, "pending": {}, "pool": ThreadPoolExecutor(max_workers=8),
-             "searching": None, "auto": True, "view": {"shops": [], "loose": []},
+             "searching": None, "auto": True, "view": {"shops": [], "loose": []}, "listed": not callable(choices),
              "choices": [] if callable(choices) else list(choices or [])}
     body = tk.Frame(win, bg=LIGHT)
     body.pack(fill="both", expand=True, padx=16, pady=(10, 0))
@@ -291,8 +296,10 @@ def build_ui(win, start_path="", choices=None, skin=None, header=True):
     left = _card(pw, S)
     pw.add(left, weight=0)
     tk.Label(left, text="Tills", bg=WHITE, fg=DARK, font=FONT_SECTION).pack(anchor="w", padx=12, pady=(10, 0))
-    tk.Label(left, text="Every back office found and all the terminals it lists. Select a till, several "
-                        "(Ctrl / Shift), or a shop for all its tills.", bg=WHITE, fg=GREY, font=FONT_SMALL,
+    tk.Label(left, text=("Every back office found and all the terminals it lists. " if scan else
+                         "The tills of each shop added here, as its back office lists them. ") +
+                        "Select a till, several (Ctrl / Shift), or a shop for all its tills.", bg=WHITE, fg=GREY,
+             font=FONT_SMALL,
              wraplength=300, justify="left").pack(anchor="w", padx=12, pady=(2, 6))
     lb = tk.Frame(left, bg=WHITE)
     lb.pack(fill="x", padx=12)
@@ -311,7 +318,7 @@ def build_ui(win, start_path="", choices=None, skin=None, header=True):
     tills.configure(yscrollcommand=tsb.set)
     tills.pack(side="left", fill="both", expand=True)
     tsb.pack(side="right", fill="y")
-    find_status = tk.StringVar(value="Looking for back offices ...")
+    find_status = tk.StringVar(value="Looking for back offices ..." if scan else "Reading the shops' till lists ...")
     tk.Label(left, textvariable=find_status, bg=WHITE, fg=GREY, font=FONT_SMALL, wraplength=300,
              justify="left").pack(anchor="w", padx=12, pady=(0, 10))
 
@@ -434,10 +441,13 @@ def build_ui(win, start_path="", choices=None, skin=None, header=True):
         tills.delete(*tills.get_children())
         state["items"].clear()
         r = state["view"]
-        if state["choices"]:
-            g = tills.insert("", "end", text=S["choices_title"], open=True, tags=("shop",))
-            for label, p in state["choices"]:
-                add_till(g, label, p)
+        groups = {}
+        several = len({c[0] for c in state["choices"] if len(c) == 3}) > 1
+        for c in state["choices"]:
+            shop, label, p = c if len(c) == 3 else (S["choices_title"], c[0], c[1])
+            if shop not in groups:
+                groups[shop] = tills.insert("", "end", text=shop, values=("",), open=True, tags=("shop",))
+            add_till(groups[shop], label, p, short=("%s %s" % (shop, label)) if len(c) == 3 and several else None)
         for shop in r["shops"]:
             where = ", ".join(shop["back_offices"]) or shop["data"] or ""
             g = tills.insert("", "end", text=shop["name"], values=("",), open=True, tags=("shop",))
@@ -458,8 +468,13 @@ def build_ui(win, start_path="", choices=None, skin=None, header=True):
         if again:
             tills.selection_set(again)
         n = sum(1 for it in state["items"].values() if it["posdocs"])
-        find_status.set("%d back office(s), %d till(s) with a slip folder.%s" % (
-            len(r["shops"]), n, ("\n" + "\n".join(state["notes"])) if state["notes"] else ""))
+        notes = ("\n" + "\n".join(state["notes"])) if state["notes"] else ""
+        if scan:
+            find_status.set("%d back office(s), %d till(s) with a slip folder.%s" % (len(r["shops"]), n, notes))
+        elif state["listed"]:
+            find_status.set(("%d shop(s), %d till(s) with a slip folder.%s" % (len(groups), n, notes)) if groups
+                            else "No shops with tills yet: add the shop in Setup, or Browse to a till's "
+                                 "PosDocs.dat." + notes)
 
     def poll_checks():
         done = [k for k, f in state["pending"].items() if f.done()]
@@ -482,7 +497,7 @@ def build_ui(win, start_path="", choices=None, skin=None, header=True):
         except tk.TclError:
             pass
 
-    def scan(fn, *args):
+    def scan_with(fn, *args):
         base = dict(state["found"])
 
         def work():   # folders and VectorTerminals.ini can sit on a slow or switched-off PC: never on Tk's thread
@@ -502,14 +517,14 @@ def build_ui(win, start_path="", choices=None, skin=None, header=True):
 
     def look_again():
         find_status.set("Looking on this PC's drives ...")
-        scan(vf.scan_this_pc)
+        scan_with(vf.scan_this_pc)
 
     def another_pc():
         host = simpledialog.askstring(APP, "Another PC on the network: its name or address\n"
                                            "(for example SERVER or 192.168.1.10)", parent=win)
         if host and host.strip():
             find_status.set("Looking at \\\\%s ..." % host.strip().lstrip("\\"))
-            scan(vf.scan_pc, host.strip())
+            scan_with(vf.scan_pc, host.strip())
 
     def browse():
         p = filedialog.askopenfilename(parent=win, title="The till's PosDocs.dat",
@@ -524,7 +539,8 @@ def build_ui(win, start_path="", choices=None, skin=None, header=True):
                     tills.selection_set(iid)
                     tills.see(iid)
 
-    for text, cmd in (("Look again", look_again), ("Another PC ...", another_pc), ("Browse ...", browse)):
+    for text, cmd in ((("Look again", look_again), ("Another PC ...", another_pc)) if scan else ()) + \
+            (("Browse ...", browse),):
         ttk.Button(lb, text=text, style="KsSmall.TButton", command=cmd).pack(side="left", padx=(0, 4))
     tills.bind("<<TreeviewSelect>>", lambda e: state.update(auto=False) if e else None, add="+")
 
@@ -742,10 +758,12 @@ def build_ui(win, start_path="", choices=None, skin=None, header=True):
     if start_path:
         state["manual"].append({"name": start_path, "posdocs": start_path})
     refill_tills()
-    look_again()
+    if scan:
+        look_again()
     if callable(choices):
         def got(res, err):
             state["choices"] = list(res or [])
+            state["listed"] = True
             if err:
                 state["notes"].append("Could not list the shops' tills: %s" % err)
             refill_tills()
